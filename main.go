@@ -1,0 +1,80 @@
+// Command go-ytb-slicer splits a long MP3 into individual tracks using a
+// timestamped tracklist, slicing with FFmpeg (stream copy, no re-encode).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+
+	"github.com/arizmuajianisan/go-ytb-slicer/ffmpeg"
+	"github.com/arizmuajianisan/go-ytb-slicer/parser"
+	"github.com/arizmuajianisan/go-ytb-slicer/slicer"
+)
+
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	filePath := flag.String("file", "", "path to the source MP3 audio file (required)")
+	listPath := flag.String("list", "", "path to the tracklist text file (required)")
+	outputDir := flag.String("output", ".", "folder to write sliced audio files")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return 0
+	}
+
+	if *filePath == "" || *listPath == "" {
+		fmt.Fprintln(os.Stderr, "error: -file and -list are required")
+		flag.Usage()
+		return 2
+	}
+	if _, err := os.Stat(*filePath); err != nil {
+		fmt.Fprintf(os.Stderr, "error: input file %q: %v\n", *filePath, err)
+		return 2
+	}
+
+	listFile, err := os.Open(*listPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: open tracklist: %v\n", err)
+		return 2
+	}
+	defer listFile.Close()
+
+	tracks, err := parser.Parse(listFile)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: parse tracklist: %v\n", err)
+		return 1
+	}
+
+	ctx := context.Background()
+
+	fmt.Fprintln(os.Stderr, "locating ffmpeg...")
+	ffmpegPath, err := ffmpeg.Ensure(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "using ffmpeg: %s\n", ffmpegPath)
+
+	err = slicer.Slice(ctx, slicer.Options{
+		InputPath:  *filePath,
+		OutputDir:  *outputDir,
+		FFmpegPath: ffmpegPath,
+		Runner:     ffmpeg.ExecRunner{},
+		Logf:       func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) },
+	}, tracks)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}

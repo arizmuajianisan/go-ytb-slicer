@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel superseded runs for the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./...
+
+      - name: Build
+        run: go build ./...
+
+  e2e:
+    name: End-to-end (real FFmpeg)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Build binary
+        run: go build -o go-ytb-slicer .
+
+      - name: Slice a synthetic MP3 end-to-end
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+
+          # Generate a tiny 30s tone as the source audio (a few KB, no commit).
+          ffmpeg -hide_banner -loglevel error \
+            -f lavfi -i "sine=frequency=440:duration=30" \
+            -q:a 9 "$workdir/input.mp3"
+
+          # A tracklist exercising numbering, a dash delimiter, and an end marker.
+          cat > "$workdir/tracklist.txt" <<'EOF'
+          00:00 1. First Track
+          00:10 - 2. Second Track
+          00:20 3. Third Track
+          00:30 End
+          EOF
+
+          ./go-ytb-slicer -file "$workdir/input.mp3" -list "$workdir/tracklist.txt" -output "$workdir/out"
+
+          echo "Output files:"
+          ls -l "$workdir/out"
+
+          count="$(find "$workdir/out" -maxdepth 1 -name '*.mp3' | wc -l)"
+          if [ "$count" -ne 3 ]; then
+            echo "::error::expected 3 output tracks, got $count"
+            exit 1
+          fi
+
+          # The end marker must NOT produce a file, and each slice must be non-empty.
+          for expected in "1 - First Track.mp3" "2 - Second Track.mp3" "3 - Third Track.mp3"; do
+            if [ ! -s "$workdir/out/$expected" ]; then
+              echo "::error::missing or empty output: $expected"
+              exit 1
+            fi
+          done
+
+          echo "E2E slicing succeeded."

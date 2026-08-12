@@ -1,0 +1,28 @@
+# Build output
+/go-ytb-slicer
+/go-ytb-slicer.exe
+/dist/
+/out/
+
+# Bundled/downloaded FFmpeg binaries
+/ffmpeg/*.exe
+/ffmpeg/ffmpeg
+!ffmpeg/*.go
+
+# Test / sample media
+*.mp3
+*.wav
+*.ogg
+
+# Local tracklists (keep sample files if you commit any explicitly)
+*.txt
+
+# Go
+*.test
+*.out
+coverage.out
+
+# Editor / OS cruft
+.DS_Store
+.idea/
+.vscode/
