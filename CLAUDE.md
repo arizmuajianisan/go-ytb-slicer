@@ -21,6 +21,21 @@ go-ytb-slicer -file <audio_file.mp3> -list <tracklist.txt> [-output <output_fold
 -output: Folder path to output sliced audio files (Optional. If omitted, files are saved in the current working directory).
 ```
 
+### Interactive TUI
+
+Running with no arguments (or `-tui`) launches an interactive terminal UI:
+
+    go-ytb-slicer
+
+Drag the audio file onto the terminal to fill the path, paste the tracklist,
+set an optional output dir, then press Ctrl+S to slice. Ctrl+C quits.
+
+### Pasting / piping the tracklist (CLI)
+
+- `-list <file>` — read the tracklist from a file (as before).
+- `-list -`      — read the tracklist from stdin (pipe or paste).
+- `-list-text "<inline>"` — pass the tracklist inline. Mutually exclusive with `-list`.
+
 ## Tracklist Format Guidelines
 
 The parser must handle variations like:
