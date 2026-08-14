@@ -84,6 +84,17 @@ out/
 └── 3 - Sunshine on Repeat.mp3
 ```
 
+### Interactive TUI
+
+Run with no arguments (or `-tui`) to launch an interactive terminal UI:
+
+```bash
+go-ytb-slicer
+```
+
+Drag the audio file onto the terminal to fill the path, paste the tracklist,
+set an optional output directory, then press Ctrl+S to slice. Press Ctrl+C to quit.
+
 ## Tracklist format
 
 One entry per line — `timestamp` then `title`. The parser is lenient about the
@@ -103,6 +114,14 @@ separator and optional track numbering:
 - A final `Repeat` or `End` line sets the end time of the previous track and
   produces no output file. Without it, the last track runs to the end of the
   input file.
+
+### Tracklist sources (CLI)
+
+You can provide the tracklist in three ways:
+
+- `-list <file>` — read the tracklist from a file (the standard method).
+- `-list -`      — read the tracklist from stdin (pipe or paste).
+- `-list-text "<inline>"` — pass the tracklist inline as a string; mutually exclusive with `-list`.
 
 ## Development
 
