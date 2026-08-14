@@ -13,6 +13,7 @@ import (
 	"github.com/arizmuajianisan/go-ytb-slicer/ffmpeg"
 	"github.com/arizmuajianisan/go-ytb-slicer/parser"
 	"github.com/arizmuajianisan/go-ytb-slicer/slicer"
+	"github.com/arizmuajianisan/go-ytb-slicer/tui"
 )
 
 // version is set at build time via -ldflags "-X main.version=...".
@@ -23,9 +24,11 @@ func main() {
 }
 
 func run() int {
-	filePath := flag.String("file", "", "path to the source MP3 audio file (required)")
-	listPath := flag.String("list", "", "path to the tracklist text file (required)")
+	filePath := flag.String("file", "", "path to the source MP3 audio file")
+	listPath := flag.String("list", "", "tracklist file path, or '-' to read stdin")
+	listText := flag.String("list-text", "", "inline tracklist text (alternative to -list)")
 	outputDir := flag.String("output", ".", "folder to write sliced audio files")
+	tuiFlag := flag.Bool("tui", false, "launch the interactive TUI")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -34,8 +37,26 @@ func run() int {
 		return 0
 	}
 
-	if *filePath == "" || *listPath == "" {
-		fmt.Fprintln(os.Stderr, "error: -file and -list are required")
+	ctx := context.Background()
+
+	// No CLI inputs (or -tui) launches the interactive TUI.
+	if *tuiFlag || (*filePath == "" && *listPath == "" && *listText == "") {
+		fmt.Fprintln(os.Stderr, "locating ffmpeg...")
+		ffmpegPath, err := ffmpeg.Ensure(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := tui.Run(ctx, ffmpegPath); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	// Non-interactive CLI path.
+	if *filePath == "" {
+		fmt.Fprintln(os.Stderr, "error: -file is required")
 		flag.Usage()
 		return 2
 	}
@@ -44,20 +65,18 @@ func run() int {
 		return 2
 	}
 
-	listFile, err := os.Open(*listPath)
+	listReader, err := resolveTracklist(*listPath, *listText, os.Stdin)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: open tracklist: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 2
 	}
-	defer listFile.Close()
+	defer listReader.Close()
 
-	tracks, err := parser.Parse(listFile)
+	tracks, err := parser.Parse(listReader)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: parse tracklist: %v\n", err)
 		return 1
 	}
-
-	ctx := context.Background()
 
 	fmt.Fprintln(os.Stderr, "locating ffmpeg...")
 	ffmpegPath, err := ffmpeg.Ensure(ctx)
