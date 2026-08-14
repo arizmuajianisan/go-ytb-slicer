@@ -6,7 +6,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/arizmuajianisan/go-ytb-slicer/ffmpeg"
 	"github.com/arizmuajianisan/go-ytb-slicer/parser"
@@ -77,4 +79,26 @@ func run() int {
 		return 1
 	}
 	return 0
+}
+
+// resolveTracklist returns the tracklist as an io.ReadCloser from exactly one
+// source: an inline string (listText), stdin (listPath == "-"), or a file path.
+// listPath and listText are mutually exclusive. The caller must Close the result.
+func resolveTracklist(listPath, listText string, stdin io.Reader) (io.ReadCloser, error) {
+	switch {
+	case listText != "" && listPath != "":
+		return nil, fmt.Errorf("-list and -list-text are mutually exclusive")
+	case listText != "":
+		return io.NopCloser(strings.NewReader(listText)), nil
+	case listPath == "-":
+		return io.NopCloser(stdin), nil
+	case listPath != "":
+		f, err := os.Open(listPath)
+		if err != nil {
+			return nil, fmt.Errorf("open tracklist: %w", err)
+		}
+		return f, nil
+	default:
+		return nil, fmt.Errorf("no tracklist: use -list <file>, -list - (stdin), or -list-text")
+	}
 }
