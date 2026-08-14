@@ -2,12 +2,17 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/arizmuajianisan/go-ytb-slicer/ffmpeg"
+	"github.com/arizmuajianisan/go-ytb-slicer/parser"
+	"github.com/arizmuajianisan/go-ytb-slicer/slicer"
 )
 
 const (
@@ -174,6 +179,56 @@ func (m model) View() string {
 	return b.String()
 }
 
-// Temporary stubs — replaced in Task 5.
-func (m model) startSlicing() (tea.Model, tea.Cmd) { return m, nil }
-func waitForProgress(ch chan tea.Msg) tea.Cmd      { return nil }
+// startSlicing validates the form, then kicks off slicing in a goroutine that
+// streams progress back over m.progCh. On validation failure it stays in the
+// editing state and shows the error.
+func (m model) startSlicing() (tea.Model, tea.Cmd) {
+	cleanPath, err := validate(m.audio.Value(), m.tracklist.Value())
+	if err != nil {
+		m.errMsg = err.Error()
+		return m, nil
+	}
+	m.errMsg = ""
+	m.state = stateSlicing
+	m.audio.Blur()
+	m.tracklist.Blur()
+	m.output.Blur()
+
+	// Already validated above, so this parse cannot fail.
+	tracks, _ := parser.Parse(strings.NewReader(m.tracklist.Value()))
+
+	outDir := strings.TrimSpace(m.output.Value())
+	if outDir == "" {
+		outDir = "."
+	}
+
+	ch := make(chan tea.Msg, 16)
+	m.progCh = ch
+
+	ctx := m.ctx
+	ffmpegPath := m.ffmpegPath
+	go func() {
+		err := slicer.Slice(ctx, slicer.Options{
+			InputPath:  cleanPath,
+			OutputDir:  outDir,
+			FFmpegPath: ffmpegPath,
+			Runner:     ffmpeg.CaptureRunner{},
+			Logf:       func(f string, a ...any) { ch <- progressMsg(fmt.Sprintf(f, a...)) },
+		}, tracks)
+		ch <- doneMsg{err: err}
+	}()
+
+	return m, waitForProgress(ch)
+}
+
+// waitForProgress blocks on the channel and delivers the next message to Update.
+func waitForProgress(ch chan tea.Msg) tea.Cmd {
+	return func() tea.Msg { return <-ch }
+}
+
+// Run launches the interactive TUI. ffmpegPath must already be resolved.
+func Run(ctx context.Context, ffmpegPath string) error {
+	p := tea.NewProgram(newModel(ctx, ffmpegPath), tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
