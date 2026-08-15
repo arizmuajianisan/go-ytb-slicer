@@ -21,7 +21,7 @@ var (
 
 // Reusable text styles.
 var (
-	styBrand = lipgloss.NewStyle().Bold(true).Foreground(colText)
+	styBrand       = lipgloss.NewStyle().Bold(true).Foreground(colText)
 	styBrandAccent = lipgloss.NewStyle().Bold(true).Foreground(colAccent)
 	stySubtitle    = lipgloss.NewStyle().Foreground(colMuted)
 
