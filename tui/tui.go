@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/arizmuajianisan/go-ytb-slicer/ffmpeg"
 	"github.com/arizmuajianisan/go-ytb-slicer/parser"
@@ -45,6 +44,9 @@ type model struct {
 	output    textinput.Model
 	focus     int
 
+	width, height int // last known terminal size (0 until first WindowSizeMsg)
+	selected      int // highlighted row in the tracklist table
+
 	state    state
 	errMsg   string
 	progress []string
@@ -57,11 +59,12 @@ func newModel(ctx context.Context, ffmpegPath string) model {
 	audio.Focus()
 
 	ta := textarea.New()
-	ta.Placeholder = "00:00 1. First Song\n03:26 - 2. Second Song"
+	ta.Placeholder = "00:00 - 1. First Song\n03:26 - 2. Second Song\n07:42 - 3. Third Song"
 	ta.ShowLineNumbers = false
+	ta.SetHeight(defaultTracklistHeight)
 
 	out := textinput.New()
-	out.SetValue(".")
+	out.SetValue("./output")
 
 	return model{
 		ctx:        ctx,
@@ -94,6 +97,10 @@ func (m *model) focusField(i int) {
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.layout()
+		return m, nil
 	case tea.KeyMsg:
 		switch msg.Type {
 		case tea.KeyCtrlC, tea.KeyEsc:
@@ -106,6 +113,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyShiftTab:
 			if m.state == stateEditing {
 				m.focusField(m.focus - 1)
+				return m, nil
+			}
+		case tea.KeyUp, tea.KeyDown:
+			// While editing the tracklist, arrows drive the table selection
+			// (and the right-hand preview) rather than the textarea cursor.
+			if m.state == stateEditing && m.focus == fieldTracklist {
+				m.moveSelection(msg.Type)
 				return m, nil
 			}
 		case tea.KeyCtrlS:
@@ -139,44 +153,47 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-var (
-	titleStyle = lipgloss.NewStyle().Bold(true)
-	labelStyle = lipgloss.NewStyle().Bold(true)
-	errStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	okStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("10"))
-	helpStyle  = lipgloss.NewStyle().Faint(true)
-)
+// rows returns the current live-parsed track table.
+func (m model) rows() []trackRow { return buildRows(m.tracklist.Value()) }
 
-func (m model) View() string {
-	var b strings.Builder
-	b.WriteString(titleStyle.Render("go-ytb-slicer") + "\n\n")
-	b.WriteString(labelStyle.Render("Audio file") + "  (drag the file here)\n")
-	b.WriteString(m.audio.View() + "\n\n")
-	b.WriteString(labelStyle.Render("Tracklist") + "  (paste; blank lines ok)\n")
-	b.WriteString(m.tracklist.View() + "\n\n")
-	b.WriteString(labelStyle.Render("Output dir") + "\n")
-	b.WriteString(m.output.View() + "\n\n")
-
-	if m.errMsg != "" {
-		b.WriteString(errStyle.Render("error: "+m.errMsg) + "\n\n")
+// moveSelection nudges the highlighted table row up or down, clamped to range.
+func (m *model) moveSelection(k tea.KeyType) {
+	n := len(m.rows())
+	if n == 0 {
+		m.selected = 0
+		return
 	}
-
-	switch m.state {
-	case stateEditing:
-		b.WriteString(helpStyle.Render("Tab/Shift+Tab: move · Ctrl+S: slice · Ctrl+C: quit"))
-	case stateSlicing, stateDone:
-		for _, line := range m.progress {
-			b.WriteString(line + "\n")
-		}
-		if m.state == stateDone {
-			if m.errMsg == "" {
-				b.WriteString(okStyle.Render("Done! Press Ctrl+C to quit."))
-			} else {
-				b.WriteString(helpStyle.Render("Press Ctrl+C to quit."))
-			}
-		}
+	if k == tea.KeyUp {
+		m.selected--
+	} else {
+		m.selected++
 	}
-	return b.String()
+	if m.selected < 0 {
+		m.selected = 0
+	}
+	if m.selected >= n {
+		m.selected = n - 1
+	}
+}
+
+// layout sizes the embedded input components to the current terminal width and
+// active breakpoint. It is a no-op until the first WindowSizeMsg arrives.
+func (m *model) layout() {
+	if m.width == 0 {
+		return
+	}
+	lw, cw, _ := columnWidths(m.width)
+	inner := func(w int) int { // inner text width inside a padded, bordered panel
+		x := w - 4
+		if x < 8 {
+			x = 8
+		}
+		return x
+	}
+	m.audio.Width = inner(lw)
+	m.output.Width = inner(lw)
+	m.tracklist.SetWidth(inner(cw))
+	m.tracklist.SetHeight(tracklistHeight(m.height))
 }
 
 // startSlicing validates the form, then kicks off slicing in a goroutine that
